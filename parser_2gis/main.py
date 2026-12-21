@@ -112,6 +112,10 @@ def parse_arguments() -> tuple[argparse.Namespace, Configuration]:
     csv_parser.add_argument('--writer.csv.join_char', metavar='{; ,% ,...}', help='Разделитель для комплексных значений ячеек Рубрики, Часы работы')
     csv_parser.add_argument('--writer.csv.clean', metavar='{yes,no}', help='Чистый режим: только основные читаемые колонки (без часов работы, индекса, комментариев и дублей)')
 
+    photo_parser = arg_parser.add_argument_group('Аргументы фотографий')
+    photo_parser.add_argument('--writer.photo.download-photos', metavar='{yes,no}', help='Скачивать фотографии организаций')
+    photo_parser.add_argument('--writer.photo.photos-dir', metavar='PATH', help='Папка для сохранения фотографий (относительно файла результата)')
+
     filter_parser = arg_parser.add_argument_group('Фильтры результатов')
     filter_parser.add_argument('--filters.dedup-franchises', metavar='{yes,no}', help='Без франшиз: оставить один филиал на организацию')
     filter_parser.add_argument('--filters.dedup-across-niches', metavar='{yes,no}', help='Без повторов между нишами: одно заведение показывается один раз')

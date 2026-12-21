@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import codecs
+import os
+import urllib.request
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -59,6 +62,35 @@ class FilterOptions(BaseModel):
     min_reviews: int = Field(0, ge=0)
 
 
+class PhotoOptions(BaseModel):
+    """Represent all possible options for photo downloading.
+
+    Attributes:
+        download_photos: Whether to download organisation photos.
+        photos_dir: Directory to save downloaded photos (relative to output file).
+    """
+    model_config = ConfigDict(validate_assignment=True, populate_by_name=True)
+
+    download_photos: bool = Field(True, alias='download-photos')
+    photos_dir: str = 'photos'
+
+    @field_validator('photos_dir', mode='before')
+    def ensure_photos_dir(cls, v: str) -> str:
+        """Ensure photos_dir is an absolute or relative path."""
+        return v
+
+
+def download_photo(url: str, dest_path: str) -> bool:
+    """Download a photo from URL to destination path."""
+    try:
+        os.makedirs(os.path.dirname(dest_path), exist_ok=True)
+        urllib.request.urlretrieve(url, dest_path)
+        return True
+    except Exception as e:
+        print(f'Error downloading photo {url}: {e}')
+        return False
+
+
 class WriterOptions(BaseModel):
     """Represent all possible options for File Writer.
 
@@ -71,6 +103,7 @@ class WriterOptions(BaseModel):
     encoding: str = 'utf-8-sig'
     verbose: bool = True
     csv: CSVOptions = Field(default_factory=CSVOptions)
+    photo: PhotoOptions = Field(default_factory=PhotoOptions)
 
     @field_validator('encoding')
     @classmethod

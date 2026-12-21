@@ -54,6 +54,17 @@ class FirmParser(MainParser):
             return
         doc = data[0]
 
+        # Если в initialState нет preview (фото), пробуем извлечь URL фото
+        # из DOM страницы организации (уже открыта в браузере).
+        if not doc['data'].get('preview'):
+            photo_url = self._extract_photo_from_dom()
+            if photo_url:
+                doc['data']['preview'] = {'href': photo_url}
+                logger.info(
+                    'Организация %s: фото извлечено из DOM страницы — %s',
+                    doc['data'].get('name', '?'), photo_url,
+                )
+
         # Write API document into a file
         writer.write({
             'result': {

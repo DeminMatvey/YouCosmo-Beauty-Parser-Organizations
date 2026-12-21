@@ -4,13 +4,14 @@ import csv
 import os
 import re
 import shutil
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 
 from pydantic import ValidationError
 
 from ...common import report_from_validation_error
 from ...logger import logger
 from ..models import CatalogItem
+from ..photo import PhotoDownloader
 from .file_writer import FileWriter
 
 
@@ -43,7 +44,8 @@ class CSVWriter(FileWriter):
             'address': 'Адрес', 'address_comment': 'Комментарий к адресу',
             'postcode': 'Почтовый индекс', 'living_area': 'Микрорайон', 'district': 'Район', 'city': 'Город',
             'district_area': 'Округ', 'region': 'Регион', 'country': 'Страна', 'schedule': 'Часы работы',
-            'timezone': 'Часовой пояс', 'general_rating': 'Рейтинг', 'general_review_count': 'Количество отзывов'
+            'timezone': 'Часовой пояс', 'general_rating': 'Рейтинг', 'general_review_count': 'Количество отзывов',
+            'photo': 'Фото', 'photo_url': 'Фото URL',
         }
 
         # Expand complex mapping
@@ -71,7 +73,7 @@ class CSVWriter(FileWriter):
                 'name', 'rubrics', 'address', 'city',
                 'general_rating', 'general_review_count',
                 'phone_1', 'whatsapp_1', 'instagram_1', 'telegram_1',
-                'email_1', 'website_1', 'url',
+                'email_1', 'website_1', 'photo', 'photo_url', 'url',
             ]
             return {k: v for k, v in full_mapping.items() if k in clean_keys}
 
@@ -89,6 +91,16 @@ class CSVWriter(FileWriter):
 
     def __enter__(self) -> CSVWriter:
         super().__enter__()
+        # Initialize photo downloader if photo download is enabled
+        if self._options.photo.download_photos:
+            output_dir = os.path.dirname(os.path.abspath(self._file_path)) or '.'
+            self._photo_downloader = PhotoDownloader(
+                output_dir=output_dir,
+                photos_root=self._options.photo.photos_dir,
+            )
+        else:
+            self._photo_downloader = None
+
         # `extrasaction='ignore'`: `_extract_raw` always fills every possible
         # field, but the clean preset narrows the column set — ignore the extras.
         self._writer = csv.DictWriter(self._file, self._data_mapping.keys(),
@@ -98,6 +110,8 @@ class CSVWriter(FileWriter):
         return self
 
     def __exit__(self, *exc_info) -> None:
+        if self._photo_downloader is not None:
+            self._photo_downloader.close()
         super().__exit__(*exc_info)
         if self._options.csv.remove_empty_columns:
             logger.info('Удаление пустых колонок CSV.')
@@ -193,8 +207,60 @@ class CSVWriter(FileWriter):
         if not self._check_catalog_doc(catalog_doc):
             return
 
+        item = catalog_doc['result']['items'][0]
+
+        # Извлекаем город и название организации для имени папки фото
+        city = None
+        for div in item.get('adm_div', []):
+            if div.get('type') == 'city':
+                city = div.get('name')
+                break
+        org_name = None
+        if item.get('name_ex'):
+            org_name = item['name_ex'].get('primary')
+        elif item.get('name'):
+            org_name = item['name']
+
+        # Извлекаем URL фото из исходного JSON (preview может быть dict со href или строкой)
+        photo_url: Optional[str] = None
+        preview = item.get('preview')
+        if isinstance(preview, dict):
+            photo_url = preview.get('href')
+        elif isinstance(preview, str):
+            photo_url = preview
+
+        firm_id = item.get('id', '').split('_')[0] if item.get('id') else ''
+
+        # Логируем, есть ли фото в ответе API 2GIS
+        if photo_url:
+            logger.info('Организация %s: найдено фото в API — %s', org_name or firm_id, photo_url)
+        else:
+            logger.warning('Организация %s: в ответе API НЕТ поля preview — фото отсутствует', org_name or firm_id)
+
+        # Определяем, что записать в колонку Фото: путь к папке (если скачали)
+        # или исходный URL (если скачивание выключено).
+        local_photo_path: Optional[str] = None
+        if photo_url:
+            if self._photo_downloader is not None:
+                local_photo_path = self._photo_downloader.download(
+                    photo_url, city, org_name, firm_id,
+                )
+                if local_photo_path is None:
+                    logger.warning('Организация %s: не удалось скачать фото по URL %s', org_name or firm_id, photo_url)
+                else:
+                    logger.info('Организация %s: фото сохранено в %s', org_name or firm_id, local_photo_path)
+            else:
+                local_photo_path = photo_url
+        else:
+            local_photo_path = None
+
         row = self._extract_raw(catalog_doc)
         if row:
+            # Всегда пишем URL фото (даже если скачивание выключено или не удалось)
+            row['photo_url'] = photo_url or ''
+            # Пишем локальный путь к папке, если скачалось
+            if local_photo_path is not None:
+                row['photo'] = local_photo_path
             self._writerow(row)
             self._wrote_count += 1
 
@@ -210,6 +276,10 @@ class CSVWriter(FileWriter):
         data: dict[str, Any] = {k: None for k in self._data_mapping.keys()}
 
         item = catalog_doc['result']['items'][0]
+
+        # Убираем preview из item перед валидацией CatalogItem,
+        # т.к. в API preview может быть объектом {href: ...}, а не строкой.
+        item.pop('preview', None)
 
         try:
             catalog_item = CatalogItem(**item)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import html
+import os
 import re
 from typing import Any
 
@@ -71,6 +72,20 @@ class HTMLWriter(FileWriter):
             meta_bits.append(esc(r['city']))
         meta_html = '<div class="meta">' + ', '.join(meta_bits) + '</div>' if meta_bits else ''
 
+        # Фото организации (если есть)
+        photo_html = ''
+        if r.get('photo'):
+            photo_path = r['photo']
+            # photo_path — это путь к папке, ищем первый файл изображения в ней
+            if os.path.isdir(photo_path):
+                for fname in sorted(os.listdir(photo_path)):
+                    if fname.lower().endswith(('.jpg', '.jpeg', '.png', '.webp', '.gif')):
+                        photo_path = os.path.join(photo_path, fname)
+                        break
+                else:
+                    photo_path = ''
+            photo_html = f'<img class="card-photo" src="{esc(photo_path)}" alt="Фото {esc(r["name"])}">'
+
         buttons = []
         if 'whatsapp' in c:
             wa = esc(c['whatsapp'])
@@ -98,6 +113,7 @@ class HTMLWriter(FileWriter):
 
         return (
             f'<article class="card" data-search="{esc(search_blob)}" data-id="{esc(firm_id)}">'
+            f'{photo_html}'
             f'<div class="card-head"><h2>{esc(r["name"])}</h2>{rating_html}</div>'
             f'{rubrics_html}{meta_html}'
             f'<div class="actions">{"".join(buttons)}</div>'
@@ -139,6 +155,8 @@ _PAGE_HEAD = '''<!DOCTYPE html>
   .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px 18px 16px;
     box-shadow:var(--shadow);transition:transform .12s ease,box-shadow .12s ease;
     display:flex;flex-direction:column;gap:8px}
+  .card-photo{width:100%;height:140px;object-fit:cover;border-radius:10px;
+    margin-bottom:8px;background:#f1f3f6}
   .card:hover{transform:translateY(-2px);box-shadow:0 6px 24px rgba(16,24,40,.10)}
   .card-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
   .card h2{font-size:17px;margin:0;font-weight:650;letter-spacing:-.01em;line-height:1.25}

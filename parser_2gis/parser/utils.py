@@ -42,7 +42,7 @@ def blocked_requests(extended: bool = False) -> list[str]:
         'https://s*.bss.2gis.*',
         'https://styles.api.2gis.*',
         'https://video-pr.api.2gis.*',
-        'https://api.photo.2gis.*/*',
+        # 'https://api.photo.2gis.*/*' —留 open чтобы можно было скачивать фотографии организаций
         'https://market-backend.api.2gis.*',
         'https://traffic*.edromaps.2gis.*',
         'https://disk.2gis.*/styles/*',

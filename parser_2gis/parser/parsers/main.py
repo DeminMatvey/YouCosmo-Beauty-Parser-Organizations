@@ -73,6 +73,46 @@ class MainParser:
         dom_tree = self._chrome_remote.get_document()
         return dom_tree.search(valid_link)
 
+    def _extract_photo_from_dom(self) -> Optional[str]:
+        """Извлекает URL фотографии организации из текущего DOM страницы.
+
+        После клика по организации в браузере открывается её страница.
+        В этой странице ищем теги <img> и элементы с background-image,
+        содержащие ссылки на api.photo.2gis (сервис фотографий 2GIS).
+
+        Returns:
+            URL фотографии или None, если не найдено.
+        """
+        script = r'''
+            (function() {
+                // Ищем в тегах img
+                var imgs = Array.from(document.querySelectorAll('img'));
+                var imgUrls = imgs.map(function(img) { return img.src || ''; })
+                    .filter(function(src) {
+                        return src && src.includes('api.photo.2gis');
+                    });
+                if (imgUrls.length > 0) return imgUrls[0];
+
+                // Ищем в background-image стилей
+                var els = Array.from(document.querySelectorAll('[style*="background-image"]'));
+                var bgUrls = els.map(function(el) {
+                    var m = el.style.backgroundImage.match(/url\\(["\']?([^"\']+)["\']?\\)/);
+                    return m ? m[1] : '';
+                }).filter(function(src) {
+                    return src && src.includes('api.photo.2gis');
+                });
+                if (bgUrls.length > 0) return bgUrls[0];
+
+                return null;
+            })()
+        '''
+        try:
+            result = self._chrome_remote.execute_script(script)
+            return result
+        except Exception as e:
+            logger.debug('Не удалось извлечь фото из DOM: %s', e)
+            return None
+
     def _add_xhr_counter(self) -> None:
         """Inject old-school wrapper around XMLHttpRequest,
         to keep track of all pending requests to 2GIS website."""
@@ -232,6 +272,18 @@ class MainParser:
                         doc = None
 
                     if doc:
+                        # Если в API нет preview (фото), пробуем извлечь URL фото
+                        # из DOM страницы организации (которая уже открыта в браузере после клика).
+                        items = doc.get('result', {}).get('items', [])
+                        if items and not items[0].get('preview'):
+                            photo_url = self._extract_photo_from_dom()
+                            if photo_url:
+                                items[0]['preview'] = {'href': photo_url}
+                                logger.info(
+                                    'Организация %s: фото извлечено из DOM страницы — %s',
+                                    items[0].get('name', '?'), photo_url,
+                                )
+
                         # Write API document into a file
                         writer.write(doc)
                         collected_records += 1

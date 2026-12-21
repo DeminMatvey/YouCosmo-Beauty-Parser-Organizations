@@ -25,6 +25,15 @@ def extract_record(catalog_doc: Any) -> Optional[dict[str, Any]]:
     except (KeyError, IndexError, TypeError):
         return None
 
+    # Извлекаем URL превью из исходного JSON до валидации CatalogItem,
+    # так как в API может вернуть preview как объект {href: ...} или строку.
+    _preview_raw = item.pop('preview', None)
+    _preview_url = None
+    if isinstance(_preview_raw, dict):
+        _preview_url = _preview_raw.get('href')
+    elif isinstance(_preview_raw, str):
+        _preview_url = _preview_raw
+
     try:
         catalog_item = CatalogItem(**item)
     except ValidationError as e:
@@ -76,4 +85,5 @@ def extract_record(catalog_doc: Any) -> Optional[dict[str, Any]]:
         'review_count': review_count,
         'contacts': contacts,
         'url': catalog_item.url,
+        'photo': _preview_url,
     }

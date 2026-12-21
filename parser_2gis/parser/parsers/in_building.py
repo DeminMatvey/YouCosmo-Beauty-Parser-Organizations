@@ -117,6 +117,18 @@ class InBuildingParser(MainParser):
                     doc = None
 
                 if doc:
+                    # Если в API нет preview (фото), пробуем извлечь URL фото
+                    # из DOM страницы организации (уже открыта в браузере).
+                    items = doc.get('result', {}).get('items', [])
+                    if items and not items[0].get('preview'):
+                        photo_url = self._extract_photo_from_dom()
+                        if photo_url:
+                            items[0]['preview'] = {'href': photo_url}
+                            logger.info(
+                                'Организация %s: фото извлечено из DOM страницы — %s',
+                                items[0].get('name', '?'), photo_url,
+                            )
+
                     # Write API document into a file
                     writer.write(doc)
                     collected_records += 1

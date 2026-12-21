@@ -76,6 +76,9 @@ class CatalogItem(BaseModel):
     # Признак удаленного объекта
     is_deleted: Optional[bool] = None
 
+    # Ссылка на главную фотографию объекта (превью)
+    preview: Optional[str] = None
+
     @property
     def url(self) -> str:
         return 'https://2gis.com/firm/%s' % self.id.split('_')[0]
