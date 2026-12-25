@@ -233,7 +233,10 @@ class MainParser:
 
         while True:
             # Wait all 2GIS requests get finished
-            self._wait_requests_finished()
+            try:
+                self._wait_requests_finished()
+            except TimeoutError:
+                logger.warning('Тайм-аут ожидания завершения запросов. Продолжение обработки текущей страницы.')
 
             # Gather links to be clicked
             links = get_unique_links()
@@ -242,53 +245,60 @@ class MainParser:
             if not walk_page_number:
                 # Iterate through gathered links
                 for link in links:
-                    for _ in range(3):  # 3 attempts to get response
-                        # Click the link to provoke request
-                        # with a auth key and secret arguments
-                        self._chrome_remote.perform_click(link)
+                    try:
+                        for _ in range(3):  # 3 attempts to get response
+                            # Click the link to provoke request
+                            # with a auth key and secret arguments
+                            self._chrome_remote.perform_click(link)
 
-                        # Delay between clicks, could be usefull if
-                        # 2GIS's anti-bot service become more strict.
-                        if self._options.delay_between_clicks:
-                            self._chrome_remote.wait(self._options.delay_between_clicks / 1000)
+                            # Delay between clicks, could be usefull if
+                            # 2GIS's anti-bot service become more strict.
+                            if self._options.delay_between_clicks:
+                                self._chrome_remote.wait(self._options.delay_between_clicks / 1000)
 
-                        # Gather response and collect useful payload.
-                        resp = self._chrome_remote.wait_response(self._item_response_pattern)
+                            # Gather response and collect useful payload.
+                            resp = self._chrome_remote.wait_response(self._item_response_pattern)
 
-                        # If request is failed - repeat, otherwise go further.
+                            # If request is failed - repeat, otherwise go further.
+                            if resp and resp['status'] >= 0:
+                                break
+
+                        # Get response body data
                         if resp and resp['status'] >= 0:
-                            break
+                            data = self._chrome_remote.get_response_body(resp, timeout=10) if resp else None
 
-                    # Get response body data
-                    if resp and resp['status'] >= 0:
-                        data = self._chrome_remote.get_response_body(resp, timeout=10) if resp else None
-
-                        try:
-                            doc = json.loads(data)
-                        except json.JSONDecodeError:
-                            logger.error('Сервер вернул некорректный JSON документ: "%s", пропуск позиции.', data)
+                            try:
+                                doc = json.loads(data)
+                            except json.JSONDecodeError:
+                                logger.error('Сервер вернул некорректный JSON документ: "%s", пропуск позиции.', data)
+                                doc = None
+                        else:
                             doc = None
-                    else:
-                        doc = None
 
-                    if doc:
-                        # Если в API нет preview (фото), пробуем извлечь URL фото
-                        # из DOM страницы организации (которая уже открыта в браузере после клика).
-                        items = doc.get('result', {}).get('items', [])
-                        if items and not items[0].get('preview'):
-                            photo_url = self._extract_photo_from_dom()
-                            if photo_url:
-                                items[0]['preview'] = {'href': photo_url}
-                                logger.info(
-                                    'Организация %s: фото извлечено из DOM страницы — %s',
-                                    items[0].get('name', '?'), photo_url,
-                                )
+                        if doc:
+                            # Если в API нет preview (фото), пробуем извлечь URL фото
+                            # из DOM страницы организации (которая уже открыта в браузере после клика).
+                            items = doc.get('result', {}).get('items', [])
+                            if items and not items[0].get('preview'):
+                                photo_url = self._extract_photo_from_dom()
+                                if photo_url:
+                                    items[0]['preview'] = {'href': photo_url}
+                                    logger.info(
+                                        'Организация %s: фото извлечено из DOM страницы — %s',
+                                        items[0].get('name', '?'), photo_url,
+                                    )
 
-                        # Write API document into a file
-                        writer.write(doc)
-                        collected_records += 1
-                    else:
-                        logger.error('Данные не получены, пропуск позиции.')
+                            # Write API document into a file
+                            writer.write(doc)
+                            collected_records += 1
+                        else:
+                            logger.error('Данные не получены, пропуск позиции.')
+                    except TimeoutError:
+                        logger.warning(
+                            'Тайм-аут при обработке позиции %s. Позиция пропущена.',
+                            link.attributes.get('href', '...'),
+                        )
+                        continue
 
                     # We've reached our limit, bail
                     if collected_records >= self._options.max_records:
