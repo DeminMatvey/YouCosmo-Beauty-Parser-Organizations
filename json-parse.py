@@ -24,12 +24,12 @@ def transliterate_slug(value, fallback):
     return value or fallback
 
 
-def get_local_photo_path(item):
+def get_local_photo_path(item, filename='main_photo.jpg'):
     city = transliterate_slug(get_city(item), 'unknown_city')
     name_source = (item.get('name_ex') or {}).get('primary') or item.get('name')
     name = transliterate_slug(name_source, 'unknown_name')
     address = transliterate_slug(item.get('address_name'), 'unknown_address')
-    return Path('photos') / city / name / address / 'main_photo.jpg'
+    return Path('photos') / city / name / address / filename
 
 
 def get_city(item):
@@ -76,12 +76,15 @@ def get_schedule(item):
     return '; '.join(parts)
 
 
-def get_photo_album(item):
+def get_photo_album(item, subtype='common'):
     albums = [
         content for content in item.get('external_content') or []
         if content.get('type') == 'photo_album'
     ]
-    return next((album for album in albums if album.get('subtype') == 'common'), albums[0] if albums else {})
+    album = next((album for album in albums if album.get('subtype') == subtype), None)
+    if album is None and subtype == 'common':
+        return albums[0] if albums else {}
+    return album or {}
 
 
 def get_photos_count(item, album):
@@ -93,9 +96,16 @@ def get_photos_count(item, album):
 
 def convert_item(item, collection_date):
     album = get_photo_album(item)
+    view_album = get_photo_album(item, 'view')
     firm_id = item.get('id') or ''
     page_link = f'https://2gis.com/firm/{firm_id}' if firm_id else ''
     rubrics = '; '.join(rubric.get('name', '') for rubric in item.get('rubrics') or [] if rubric.get('name'))
+    services = ', '.join(
+        attribute.get('name', '')
+        for group in item.get('attribute_groups') or []
+        for attribute in group.get('attributes') or []
+        if attribute.get('name')
+    )
     main_photo_url = album.get('main_photo_url') or item.get('main_photo_url') or ''
 
     return {
@@ -104,13 +114,15 @@ def convert_item(item, collection_date):
         'name': (item.get('name_ex') or {}).get('primary') or item.get('name') or '',
         'description': rubrics,
         'establishment_type': item.get('poi_category') or '',
-        'services': rubrics,
+        'services': services,
         'address': item.get('address_name') or '',
         'phone': get_phone(item),
         'working_hours': get_schedule(item),
         'photos_count': get_photos_count(item, album),
         'main_photo_url': main_photo_url,
+        'view_photo_url': view_album.get('main_photo_url') or '',
         'photo_album_url': get_local_photo_path(item).as_posix(),
+        'view_photo_album_url': get_local_photo_path(item, 'view_photo.jpg').as_posix(),
         'page_url': page_link,
         'collected_at': collection_date,
     }
@@ -135,8 +147,8 @@ def convert_file(input_path, output_path):
 
 def main():
     parser = argparse.ArgumentParser(description='Преобразование JSON парсера 2GIS в целевой формат')
-    parser.add_argument('-i', '--input', type=Path, default=BASE_DIR / 'results' / 'final.json')
-    parser.add_argument('-o', '--output', type=Path, default=BASE_DIR / 'results' / 'new-format.json')
+    parser.add_argument('-i', '--input', type=Path, default=BASE_DIR / 'results' / 'chelyabinskaya_oblast.json')
+    parser.add_argument('-o', '--output', type=Path, default=BASE_DIR / 'results' / 'parsed-chelyabinskaya_oblast-full.json')
     args = parser.parse_args()
 
     count = convert_file(args.input, args.output)

@@ -28,6 +28,10 @@ REQUEST_HEADERS = {
     ),
     'Referer': 'https://2gis.ru/',
 }
+PHOTO_SOURCES = (
+    ('main_photo_url', 'main_photo'),
+    ('view_photo_url', 'view_photo'),
+)
 
 
 def transliterate_slug(value, fallback):
@@ -59,13 +63,11 @@ def detect_extension(content, content_type):
     raise ValueError(f'Сервер вернул неподдерживаемый тип изображения: {content_type}')
 
 
-def download_photo(item, output_root, overwrite=False):
-    url = item.get('main_photo_url')
+def download_photo(url, directory, filename, overwrite=False):
     if not url:
-        raise ValueError('Поле main_photo_url пустое')
+        raise ValueError('URL фотографии пустой')
 
-    directory = get_photo_directory(item, output_root)
-    existing = next(directory.glob('main_photo.*'), None) if directory.is_dir() else None
+    existing = next(directory.glob(f'{filename}.*'), None) if directory.is_dir() else None
     if existing and not overwrite:
         return existing, False
 
@@ -75,7 +77,7 @@ def download_photo(item, output_root, overwrite=False):
         content_type = response.headers.get_content_type()
 
     extension = detect_extension(content, content_type)
-    destination = directory / f'main_photo{extension}'
+    destination = directory / f'{filename}{extension}'
     directory.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_suffix(destination.suffix + '.part')
     temporary.write_bytes(content)
@@ -85,7 +87,7 @@ def download_photo(item, output_root, overwrite=False):
 
 def main():
     parser = argparse.ArgumentParser(description='Загрузка главных фотографий организаций 2GIS')
-    parser.add_argument('-i', '--input', type=Path, default=BASE_DIR / 'results' / 'new-format.json')
+    parser.add_argument('-i', '--input', type=Path, default=BASE_DIR / 'results' / 'parsed-chelyabinskaya_oblast-full.json')
     parser.add_argument('-o', '--output-dir', type=Path, default=BASE_DIR / 'photos')
     parser.add_argument('--overwrite', action='store_true', help='Повторно загрузить существующие фотографии')
     args = parser.parse_args()
@@ -99,19 +101,27 @@ def main():
     skipped = 0
     failed = 0
     for item in data:
-        try:
-            destination, was_downloaded = download_photo(item, args.output_dir, args.overwrite)
-        except (OSError, ValueError) as error:
-            failed += 1
-            print(f'[ошибка] {item.get("name", "Без названия")}: {error}', file=sys.stderr)
-            continue
+        directory = get_photo_directory(item, args.output_dir)
+        for url_field, filename in PHOTO_SOURCES:
+            url = item.get(url_field)
+            if not url:
+                skipped += 1
+                print(f'[пропущено] {item.get("name", "Без названия")}: поле {url_field} пустое')
+                continue
 
-        if was_downloaded:
-            downloaded += 1
-            print(f'[загружено] {destination}')
-        else:
-            skipped += 1
-            print(f'[пропущено] {destination}')
+            try:
+                destination, was_downloaded = download_photo(url, directory, filename, args.overwrite)
+            except (OSError, ValueError) as error:
+                failed += 1
+                print(f'[ошибка] {item.get("name", "Без названия")} ({url_field}): {error}', file=sys.stderr)
+                continue
+
+            if was_downloaded:
+                downloaded += 1
+                print(f'[загружено] {destination}')
+            else:
+                skipped += 1
+                print(f'[пропущено] {destination}')
 
     print(f'Загружено: {downloaded}; пропущено: {skipped}; ошибок: {failed}')
     return 1 if failed else 0
